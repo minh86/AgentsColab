@@ -1,0 +1,74 @@
+name: mm-hermes
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: mmuser
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: mattermost
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      - ${VOL_DIR:-./volumes}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmuser -d mattermost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mattermost:
+    # Enterprise Edition image — runs free without a license
+    image: mattermost/mattermost-enterprise-edition:latest
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MM_SQLSETTINGS_DATASOURCE: postgres://mmuser:${POSTGRES_PASSWORD}@postgres:5432/mattermost?sslmode=disable&connect_timeout=10
+      MM_SERVICESETTINGS_SITEURL: ${MM_SITEURL:-http://localhost:8065}
+      # needed for the bot-creation workflow (skill mattermost-bot-setup)
+      MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION: "true"
+      MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
+      MM_PLUGINSETTINGS_ENABLEUPLOADS: "true"
+    ports:
+      - "127.0.0.1:${MM_HTTP_PORT:-8065}:8065"
+    volumes:
+      - ${VOL_DIR:-./volumes}/mattermost/data:/mattermost/data:rw
+      - ${VOL_DIR:-./volumes}/mattermost/logs:/mattermost/logs:rw
+      - ${VOL_DIR:-./volumes}/mattermost/config:/mattermost/config:rw
+
+  hermes:
+    # Hermes Agent (official image) + hermes-webui + OpenCode CLI v2 + OpenCode server (port 4096, service s6)
+    build: .
+    image: hermes-starter:latest
+    container_name: hermes-webui
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - mattermost
+    environment:
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      HERMES_WEBUI_HOST: 0.0.0.0
+      HERMES_WEBUI_PORT: "8787"
+      HERMES_WEBUI_STATE_DIR: /home/hermes/.hermes/webui
+      HERMES_WEBUI_DEFAULT_WORKSPACE: /workspace
+      HERMES_WEBUI_PASSWORD: ${HERMES_WEBUI_PASSWORD:?set HERMES_WEBUI_PASSWORD in .env}
+      WANTED_UID: "10000"
+      WANTED_GID: "10000"
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?set OPENCODE_SERVER_PASSWORD in .env}
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?set OPENCODE_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${HERMES_UI_PORT:-9119}:8787"
+      - "127.0.0.1:${OPENCODE_UI_PORT:-4096}:4096"
+    volumes:
+      - ${VOL_DIR:-./volumes}/hermes/agent:/opt/data
+      - ${VOL_DIR:-./volumes}/hermes/data:/home/hermes/.hermes
+      - ${VOL_DIR:-./volumes}/hermes/workspace:/workspace
+      # Dedicated project folder (optional — INSTALL.md Step 1.4): change to "<path>:/projects"
+      # - D:/my-projects:/projects

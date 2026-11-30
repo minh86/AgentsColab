@@ -1,0 +1,5 @@
+# real data + secrets — do not share, do not commit
+volumes/
+.env
+# local deploy info with a secret token — must never be committed
+AGENTS.md
